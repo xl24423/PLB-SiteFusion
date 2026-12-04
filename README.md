@@ -9,7 +9,7 @@ Yajie Meng, Lei Xiong, Shuting Jin, Xianfang Tang, Zilong Zhang, Feifei Cui, Lih
 
 PLB-SiteFusion augments ligand-aware residue-graph--ligand interaction modeling with four complementary residue-level signals: docking geometry (6D), atom-type interaction chemistry (72D), ion coordination (18D), and MSA evolutionary conservation (8D). It trains four complementary variants (`fullpose`, `fullpose_iondrop010`, `posechem`, `posechem_iondrop010`) with differentiated docking-geometry access and training-time ion-coordination dropout, and combines their residue probability predictions via validation-guided weighted fusion.
 
-> **Note:** Trained checkpoints, pretrained protein/molecule encoders, full benchmark feature caches, and large residue-level prediction dumps are not bundled in this repository due to file-size limits. Pretrained encoders can be downloaded via `python -m plb_sitefusion.download_weights`.
+> **Note:** Public benchmark datasets, trained checkpoints, pretrained protein/molecule encoders, and large feature caches are not bundled directly in this repository due to file-size limits. Pretrained encoders can be downloaded automatically via `python -m plb_sitefusion.download_weights`.
 
 ## Repository Layout
 
@@ -28,12 +28,12 @@ PLB-SiteFusion/
 │   └── download_weights.py   # Hugging Face downloader for Ankh-large & MolFormer-XL
 ├── configs/four_variants.json
 ├── notebooks/reproduce_plb_sitefusion.ipynb
-├── data/Unseen/label/{train,validation}/
-├── example/
-├── tools/
+├── example/                  # Example PDBs, sequences, and ligand SMILES
+├── tools/                    # Normalization statistics, ligand dictionaries, mkdssp, msms
 ├── environment.yml
 ├── requirements.txt
-└── INSTALL.md
+├── INSTALL.md
+└── LICENSE
 ```
 
 ## Installation
@@ -53,13 +53,19 @@ python -m plb_sitefusion.download_weights -o tools
 # HF_MIRROR=https://hf-mirror.com/ python -m plb_sitefusion.download_weights -o tools
 ```
 
-## Expected Data Layout
+## Datasets and Expected Layout
 
-Set `PLB_SITEFUSION_ROOT` (or `DATA_ROOT` in the notebook). Each dataset (`LigBind`, `GPSite`, or `Unseen`) follows:
+All three benchmarks used in the paper are publicly available from their original releases (based on BioLiP / BioLiP2):
+
+- **DS1 (`LigBind`)**: 19 common ligand classes from [LigBind](https://github.com/YYingXia/LigBind) (7,295 / 828 / 2,841 train / validation / test pairs after removing 157 training samples with sequences identical to validation).
+- **DS2 (`GPSite`)**: 4 metal ions (`CA`, `MG`, `MN`, `ZN`) and 2 polyatomic ligands (`ATP`, `HEM`) from [GPSite](https://github.com/biomed-AI/GPSite) (5,395 / 603 / 806 pairs).
+- **DS3 (`Unseen`)**: unseen-ligand benchmark from [LABind](https://github.com/ljquanlab/LABind) (29,412 / 6,339 / 1,087 pairs across 478 unseen test ligand classes; 4 / 49 / 5 unparseable or missing-input pairs excluded).
+
+Set `PLB_SITEFUSION_ROOT` (or `DATA_ROOT` in the notebook) to a directory structured as:
 
 ```text
 DATA_ROOT/
-  Unseen/
+  Unseen/   # or LigBind / GPSite (or any custom dataset split)
     label/train/train.fa
     label/validation/validation.fa
     label/test/*.fa
@@ -74,9 +80,11 @@ DATA_ROOT/
 
 ## Usage
 
-### 1. Feature Extraction (Pose + MSA)
+### 1. Feature Extraction
 
-Generate unified 5D geometry + 72D interaction chemistry `.npz` sidecars from docked `*_out.pdbqt` poses (add `--run_vina` to run blind AutoDock Vina first):
+See Section 1 of [`notebooks/reproduce_plb_sitefusion.ipynb`](notebooks/reproduce_plb_sitefusion.ipynb) to extract all base features (DSSP, MSMS 3D coordinates, Ankh, MolFormer).
+
+Generate unified 5D docking geometry + 72D interaction chemistry `.npz` sidecars from docked `*_out.pdbqt` poses (add `--run_vina` to run blind AutoDock Vina first):
 
 ```bash
 python -m plb_sitefusion.features_pose \
@@ -93,6 +101,8 @@ python -m plb_sitefusion.features_msa \
   --msa_dir /path/to/DATA_ROOT/Unseen/msa \
   --out_root /path/to/DATA_ROOT/Unseen/conservation_reweight
 ```
+
+> 18D ion-coordination features are computed automatically on the fly in `plb_sitefusion/dataset.py`.
 
 ### 2. Train Each of the Four Variants
 

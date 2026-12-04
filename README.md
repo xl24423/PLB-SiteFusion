@@ -7,30 +7,45 @@ Yajie Meng, Lei Xiong, Shuting Jin, Xianfang Tang, Zilong Zhang, Feifei Cui, Lih
 
 ## Overview
 
-PLB-SiteFusion augments ligand-aware residue-graph--ligand interaction modeling with four complementary biological information sources: docking conformations, atom-type interaction chemistry, ion coordination, and MSA evolutionary conservation. It trains four model variants (`FullPose`, `FullPose-IonDrop`, `PoseChem`, `PoseChem-IonDrop`) with differentiated docking-geometry access and ion-coordination dropout, and combines their residue probability predictions via validation-guided weighted fusion.
+PLB-SiteFusion augments ligand-aware residue-graph--ligand interaction modeling with four complementary residue-level signals: docking geometry (6D), atom-type interaction chemistry (72D), ion coordination (18D), and MSA evolutionary conservation (8D). It trains four complementary variants (`fullpose`, `fullpose_iondrop010`, `posechem`, `posechem_iondrop010`) with differentiated docking-geometry access and training-time ion-coordination dropout, and combines their residue probability predictions via validation-guided weighted fusion.
 
-> **Note:** Trained checkpoints, pretrained protein/molecule encoders, full benchmark feature caches, and large residue-level prediction dumps are not bundled directly in this repository due to file-size limits. Pretrained encoders can be downloaded automatically using `plb_sitefusion/download_weights.py`.
+> **Note:** Trained checkpoints, pretrained protein/molecule encoders, full benchmark feature caches, and large residue-level prediction dumps are not bundled in this repository due to file-size limits. Pretrained encoders can be downloaded via `python -m plb_sitefusion.download_weights`.
 
 ## Repository Layout
 
-- `plb_sitefusion/`: model definition, data loading, feature preprocessing, training, inference, evaluation, and validation-guided ensemble fusion utilities.
-- `configs/four_variants.json`: machine-readable definitions of the four model variants and the validation-set fusion-weight sweep protocol.
-- `notebooks/reproduce_plb_sitefusion.ipynb`: end-to-end reproduction notebook covering preprocessing, training, evaluation, and fusion.
-- `data/`: included label files under `data/Unseen/{train,validation}` (full benchmark splits and raw structures for DS1/LigBind, DS2/GPSite, and DS3/LABind follow their respective source benchmarks).
-- `example/`: small example PDB structures, sequences, and ligand SMILES for testing feature preparation and inference.
-- `tools/`: normalization statistics, ligand dictionaries, SMILES table, and lightweight external binaries (`mkdssp`, `msms`).
-- `environment.yml`, `requirements.txt`, and `INSTALL.md`: Conda and pip environment specifications.
+```text
+PLB-SiteFusion/
+├── plb_sitefusion/
+│   ├── config.py             # Dataset paths, hyperparameters, and 4-variant presets
+│   ├── model.py              # PLBSiteFusion graph transformer architecture & Noam optimizer
+│   ├── dataset.py            # Unified BindingDataset / InferenceDataset & feature loaders
+│   ├── train.py              # Single-variant training (BCE + EMA + consistency + IonDrop)
+│   ├── evaluate.py           # Residue-level evaluation on validation / test splits
+│   ├── ensemble.py           # Validation weight sweep, test fusion, and summary metrics
+│   ├── predict.py            # Four-variant inference on new protein--ligand inputs
+│   ├── features_pose.py      # Docking geometry (5D) + interaction chemistry (72D) + optional Vina docking
+│   ├── features_msa.py       # MMseqs2 A3M splitting & 8D MSA conservation features
+│   └── download_weights.py   # Hugging Face downloader for Ankh-large & MolFormer-XL
+├── configs/four_variants.json
+├── notebooks/reproduce_plb_sitefusion.ipynb
+├── data/Unseen/label/{train,validation}/
+├── example/
+├── tools/
+├── environment.yml
+├── requirements.txt
+└── INSTALL.md
+```
 
 ## Installation
 
-See [`INSTALL.md`](INSTALL.md) for full details. The recommended setup uses Conda:
+See [`INSTALL.md`](INSTALL.md) for details. Recommended Conda setup:
 
 ```bash
 conda env create -f environment.yml
 conda activate PLB-SiteFusion
 ```
 
-Download pretrained weights (Ankh-large, MolFormer-XL, and optionally ESMFold) from Hugging Face before feature extraction or inference:
+Download pretrained encoders (Ankh-large and MolFormer-XL):
 
 ```bash
 python -m plb_sitefusion.download_weights -o tools
@@ -40,7 +55,7 @@ python -m plb_sitefusion.download_weights -o tools
 
 ## Expected Data Layout
 
-Set `DATA_ROOT` in the notebook or set `PLB_SITEFUSION_ROOT` in the shell. Each dataset directory (`LigBind`, `GPSite`, or `Unseen`) follows this layout:
+Set `PLB_SITEFUSION_ROOT` (or `DATA_ROOT` in the notebook). Each dataset (`LigBind`, `GPSite`, or `Unseen`) follows:
 
 ```text
 DATA_ROOT/
@@ -48,70 +63,96 @@ DATA_ROOT/
     label/train/train.fa
     label/validation/validation.fa
     label/test/*.fa
-    protein.fa
-    smiles.txt
-    ligand.pkl
     source_pdb/*.pdb
     source_dssp/*.npy
     source_pos/*.npy
     ankh/*.npy
-    pose/{train,valid,test}/.../posefeat.npz
-    conservation_reweight/{train,valid,test}/*.npz
+    pose/{train,valid,test}/<sample>/<sample>_posefeat.npz
+    conservation_reweight/{train,valid,test}/<sample>/<sample>_consfeat.npz
   Output/
 ```
 
 ## Usage
 
-### 1. Train a model variant
+### 1. Feature Extraction (Pose + MSA)
 
-Supported experiments (`PLB_SITEFUSION_EXPERIMENT`): `fullpose`, `fullpose_iondrop010`, `posechem`, `posechem_iondrop010`.
+Generate unified 5D geometry + 72D interaction chemistry `.npz` sidecars from docked `*_out.pdbqt` poses (add `--run_vina` to run blind AutoDock Vina first):
 
 ```bash
-export PLB_SITEFUSION_ROOT=/path/to/plb_sitefusion_data
+python -m plb_sitefusion.features_pose \
+  --pose_root /path/to/DATA_ROOT/Unseen/pose \
+  --pdb_dir /path/to/DATA_ROOT/Unseen/source_pdb
+```
+
+Generate 8D MSA conservation `.npz` features from MMseqs2 A3M files:
+
+```bash
+python -m plb_sitefusion.features_msa \
+  --train_file /path/to/DATA_ROOT/Unseen/label/train/train.fa \
+  --valid_file /path/to/DATA_ROOT/Unseen/label/validation/validation.fa \
+  --msa_dir /path/to/DATA_ROOT/Unseen/msa \
+  --out_root /path/to/DATA_ROOT/Unseen/conservation_reweight
+```
+
+### 2. Train Each of the Four Variants
+
+Set `PLB_SITEFUSION_EXPERIMENT` to each of `fullpose`, `fullpose_iondrop010`, `posechem`, `posechem_iondrop010`:
+
+```bash
+export PLB_SITEFUSION_ROOT=/path/to/DATA_ROOT
 export PLB_SITEFUSION_DATASET=Unseen
 export PLB_SITEFUSION_EXPERIMENT=fullpose_iondrop010
 python -m plb_sitefusion.train
 ```
 
-### 2. Evaluate a trained variant
+### 3. Evaluate Trained Variants
 
 ```bash
 python -m plb_sitefusion.evaluate --split validation
 python -m plb_sitefusion.evaluate --split test
 ```
 
-### 3. Validation-guided fusion of the four variants
+### 4. Validation-Guided Variant Fusion
 
-Fusion weights are selected by grid search (step size 0.05) on validation-set predictions via `plb_sitefusion.ensemble sweep` and then applied to test predictions via `eval-best`:
+Select nonnegative fusion weights on validation predictions (`step=0.05`, objective: validation G-AUPR) and apply them to test predictions:
 
 ```bash
 python -m plb_sitefusion.ensemble sweep \
-  --pred fullpose=/path/to/plb_sitefusion_data/Output/Unseen_ens_fullpose_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
-         fullpose_iondrop010=/path/to/plb_sitefusion_data/Output/Unseen_ens_fullpose_iondrop010_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
-         posechem=/path/to/plb_sitefusion_data/Output/Unseen_ens_posechem_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
-         posechem_iondrop010=/path/to/plb_sitefusion_data/Output/Unseen_ens_posechem_iondrop010_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
-  --out /path/to/plb_sitefusion_data/Output/ensemble/Unseen_four_model_pat5/valid_weight_sweep
+  --pred fullpose=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_fullpose_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
+         fullpose_iondrop010=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_fullpose_iondrop010_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
+         posechem=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_posechem_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
+         posechem_iondrop010=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_posechem_iondrop010_pat5/diagnostics/validation_latest/residue_predictions.csv.gz \
+  --out $PLB_SITEFUSION_ROOT/Output/ensemble/Unseen_four_model_pat5/valid_weight_sweep
+
+python -m plb_sitefusion.ensemble eval-best \
+  --pred fullpose=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_fullpose_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
+         fullpose_iondrop010=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_fullpose_iondrop010_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
+         posechem=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_posechem_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
+         posechem_iondrop010=$PLB_SITEFUSION_ROOT/Output/Unseen_ens_posechem_iondrop010_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
+  --sweep $PLB_SITEFUSION_ROOT/Output/ensemble/Unseen_four_model_pat5/valid_weight_sweep/global_weight_sweep.csv \
+  --out $PLB_SITEFUSION_ROOT/Output/ensemble/Unseen_four_model_pat5/test_best_valid_weight
 ```
+
+### 5. Four-Variant Inference on New Inputs
 
 ```bash
-python -m plb_sitefusion.ensemble eval-best \
-  --pred fullpose=/path/to/plb_sitefusion_data/Output/Unseen_ens_fullpose_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
-         fullpose_iondrop010=/path/to/plb_sitefusion_data/Output/Unseen_ens_fullpose_iondrop010_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
-         posechem=/path/to/plb_sitefusion_data/Output/Unseen_ens_posechem_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
-         posechem_iondrop010=/path/to/plb_sitefusion_data/Output/Unseen_ens_posechem_iondrop010_pat5/diagnostics/test_latest/residue_predictions.csv.gz \
-  --sweep /path/to/plb_sitefusion_data/Output/ensemble/Unseen_four_model_pat5/valid_weight_sweep/global_weight_sweep.csv \
-  --out /path/to/plb_sitefusion_data/Output/ensemble/Unseen_four_model_pat5/test_best_valid_weight
+python -m plb_sitefusion.predict \
+  -if example/protein.fa \
+  -ip example/pdb \
+  -il example/smiles.txt \
+  -op example/out_plb_sitefusion \
+  --root $PLB_SITEFUSION_ROOT \
+  --dataset Unseen \
+  --fusion_weight_csv $PLB_SITEFUSION_ROOT/Output/ensemble/Unseen_four_model_pat5/test_best_valid_weight/selected_validation_weight.csv
 ```
 
-For the full workflow—including feature extraction (PDB, docking poses, MSA conservation), training, validation, testing, and fusion—see [`notebooks/reproduce_plb_sitefusion.ipynb`](notebooks/reproduce_plb_sitefusion.ipynb).
+See [`notebooks/reproduce_plb_sitefusion.ipynb`](notebooks/reproduce_plb_sitefusion.ipynb) for the full interactive pipeline.
 
 ## Acknowledgements
 
-This codebase builds upon the residue-graph--ligand interaction backbone of [LABind](https://github.com/ljquanlab/LABind) (MIT License) and uses pretrained representations and tools from Ankh, MolFormer, AutoDock Vina, and MMseqs2.
+This codebase builds on the residue-graph--ligand interaction backbone of [LABind](https://github.com/ljquanlab/LABind) (MIT License) and uses pretrained models and tools from Ankh, MolFormer, AutoDock Vina, and MMseqs2.
 
 ## Citation
-
-If you find this work useful, please cite:
 
 ```bibtex
 @inproceedings{meng2027plbsitefusion,

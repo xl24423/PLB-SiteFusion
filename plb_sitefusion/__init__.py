@@ -1,9 +1,6 @@
-__all__ = ["PLBSiteFusion"]
+"""PLB-SiteFusion: Protein--Ligand Binding Site Prediction via Complementary Model Variant Fusion."""
 
+from .config import dataset, nn_config, pretrain_path, root_path
+from .model import PLBSiteFusion
 
-def __getattr__(name):
-    if name == "PLBSiteFusion":
-        from .model import PLBSiteFusion
-
-        return PLBSiteFusion
-    raise AttributeError(name)
+__all__ = ["PLBSiteFusion", "dataset", "nn_config", "pretrain_path", "root_path"]

@@ -37,6 +37,11 @@ def _cal_mass(atom, weighted: bool = True):
 
 def extract_dssp(pdb_dir: Path, dssp_dir: Path, mkdssp_bin: Path) -> None:
     dssp_dir.mkdir(parents=True, exist_ok=True)
+    if mkdssp_bin.exists():
+        try:
+            mkdssp_bin.chmod(mkdssp_bin.stat().st_mode | 0o111)
+        except OSError:
+            pass
     map_ss = {
         " ": [0, 0, 0, 0, 0, 0, 0, 0, 0], "-": [1, 0, 0, 0, 0, 0, 0, 0, 0],
         "H": [0, 1, 0, 0, 0, 0, 0, 0, 0], "B": [0, 0, 1, 0, 0, 0, 0, 0, 0],
@@ -68,6 +73,11 @@ def extract_dssp(pdb_dir: Path, dssp_dir: Path, mkdssp_bin: Path) -> None:
 
 def extract_pos(pdb_dir: Path, pos_dir: Path, msms_bin: Path) -> None:
     pos_dir.mkdir(parents=True, exist_ok=True)
+    if msms_bin.exists():
+        try:
+            msms_bin.chmod(msms_bin.stat().st_mode | 0o111)
+        except OSError:
+            pass
     parser = PDBParser(QUIET=True)
     for pdb_file in tqdm(sorted(pdb_dir.glob("*.pdb")), desc="MSMS"):
         out_npy = pos_dir / f"{pdb_file.stem}.npy"

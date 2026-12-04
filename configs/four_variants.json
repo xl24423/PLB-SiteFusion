@@ -1,0 +1,37 @@
+{
+  "variants": {
+    "fullpose": {
+      "experiment": "fullpose",
+      "use_pose_geom": true,
+      "use_pose_chem": true,
+      "ion_prior_dropout": 0.0,
+      "output_suffix": "ens_fullpose_pat5"
+    },
+    "fullpose_iondrop010": {
+      "experiment": "fullpose_iondrop010",
+      "use_pose_geom": true,
+      "use_pose_chem": true,
+      "ion_prior_dropout": 0.1,
+      "output_suffix": "ens_fullpose_iondrop010_pat5"
+    },
+    "posechem": {
+      "experiment": "posechem",
+      "use_pose_geom": false,
+      "use_pose_chem": true,
+      "ion_prior_dropout": 0.0,
+      "output_suffix": "ens_posechem_pat5"
+    },
+    "posechem_iondrop010": {
+      "experiment": "posechem_iondrop010",
+      "use_pose_geom": false,
+      "use_pose_chem": true,
+      "ion_prior_dropout": 0.1,
+      "output_suffix": "ens_posechem_iondrop010_pat5"
+    }
+  },
+  "fusion_weight_selection": {
+    "procedure": "Run plb_sitefusion.ensemble sweep on validation-set residue predictions, rank combinations by validation AUPR, and apply the best validation weights to the test set. These weights are records of validation selection, not manually assigned hyperparameters.",
+    "grid_step": 0.05,
+    "output_file": "selected_validation_weight.csv"
+  }
+}
